@@ -3,14 +3,14 @@
 ## Environment
 - **OS**: Ubuntu 26.04 LXC container on Proxmox
 - **Working directory**: /project
-- **Timezone**: America/New_York by default (change it with `timedatectl set-timezone`)
+- **Timezone**: Australia/Sydney by default (change it with `timedatectl set-timezone`)
 - **User**: root
 
 ## Available Tools
 - **Languages**: Node.js (latest LTS), Python 3 (system default), Go (latest), Rust (latest)
 - **Package managers**: npm, pip (use --break-system-packages), cargo, go install
 - **Docker**: Docker Engine + Compose plugin, running and ready
-- **Web UI**: CloudCLI UI on port 3001 — chat, file explorer/editor, git, shell
+- **Web UI**: CloudCLI UI on 127.0.0.1:3001 (localhost only, reached over an SSH tunnel) — chat, file explorer/editor, git, shell
 - **Search tools**: ripgrep (rg), fd-find (fdfind), fzf
 - **Databases**: PostgreSQL client (psql), Redis client (redis-cli), SQLite3
 
@@ -22,7 +22,9 @@ still blocks catastrophic commands (rm -rf /, rm -rf ~). A deny floor in
 reading .env files, SSH private keys (id_rsa, id_ed25519) and stored logins
 (.credentials.json, ~/.claude.json, the CloudCLI auth DB), and blocks editing
 the keys and logins; inside the working directory it also blocks *.pem files
-and anything under a secrets/ folder. Do not try to work around it.
+and anything under a secrets/ folder. It also blocks reading or editing
+/root/.ssh, and editing the sshd, cron and claudelxc config under /etc.
+Do not try to work around it.
 
 ## Agent Teams
 Agent teams are enabled (CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1; still

@@ -13,7 +13,10 @@ Environment=NODE_ENV=production
 # succeed.
 Environment=NPM_CONFIG_INCLUDE=dev
 Environment=HOME=/root
-Environment=HOST=0.0.0.0
+# This fork: localhost only. The UI is effectively root on the box and speaks
+# plain HTTP, so reach it through SSH: ssh -L 3001:localhost:3001 root@<box-ip>
+# (To open it to the LAN on one box instead, use `systemctl edit cloudcli`.)
+Environment=HOST=127.0.0.1
 Environment=SERVER_PORT=3001
 Environment=CLAUDE_CLI_PATH=/usr/local/bin/claude
 Environment=DATABASE_PATH=/root/.cloudcli/auth.db

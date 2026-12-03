@@ -46,9 +46,9 @@ log "claudelxc converge starting (repo: $REPO_DIR)"
 # the timezone (timedatectl set-timezone ...) keeps it across nightly runs.
 mkdir -p /etc/claudelxc
 if [ ! -f /etc/claudelxc/timezone-set ]; then
-  log "Timezone -> America/New_York (first run only)"
-  ln -sf /usr/share/zoneinfo/America/New_York /etc/localtime
-  echo "America/New_York" > /etc/timezone
+  log "Timezone -> Australia/Sydney (first run only)"
+  ln -sf /usr/share/zoneinfo/Australia/Sydney /etc/localtime
+  echo "Australia/Sydney" > /etc/timezone
   dpkg-reconfigure -f noninteractive tzdata >/dev/null 2>&1 || true
   touch /etc/claudelxc/timezone-set
 fi
@@ -349,16 +349,25 @@ fi
 # with PasswordAuthentication no) silently outranks any edit to the main file.
 # Own a drop-in that sorts first instead, and keep the main-file edit for images
 # that predate the Include.
-log "Configuring sshd (root login + password auth)"
-sed -i "s/^#*PermitRootLogin.*/PermitRootLogin yes/" /etc/ssh/sshd_config
-sed -i "s/^#*PasswordAuthentication.*/PasswordAuthentication yes/" /etc/ssh/sshd_config
+#
+# This fork: root logs in by SSH KEY only; passwords and keyboard-interactive
+# are off. install.sh puts the key in /root/.ssh/authorized_keys. With no key
+# there SSH lets nobody in, but `pct enter <id>` on the host still gives a shell.
+log "Configuring sshd (root login by key only, no passwords)"
+if [ ! -s /root/.ssh/authorized_keys ]; then
+  warn "no keys in /root/.ssh/authorized_keys: SSH will refuse every login until you add one ('pct enter <id>' from the Proxmox host)"
+fi
+sed -i "s/^#*PermitRootLogin.*/PermitRootLogin prohibit-password/" /etc/ssh/sshd_config
+sed -i "s/^#*PasswordAuthentication.*/PasswordAuthentication no/" /etc/ssh/sshd_config
+sed -i "s/^#*KbdInteractiveAuthentication.*/KbdInteractiveAuthentication no/" /etc/ssh/sshd_config
 if grep -qE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/' /etc/ssh/sshd_config; then
   mkdir -p /etc/ssh/sshd_config.d
   cat > /etc/ssh/sshd_config.d/00-claudelxc.conf <<'SSHD'
 # Managed by claudelxc. Sorts before any other drop-in, and sshd keeps the first
 # value it sees, so these win over cloud-init's defaults.
-PermitRootLogin yes
-PasswordAuthentication yes
+PermitRootLogin prohibit-password
+PasswordAuthentication no
+KbdInteractiveAuthentication no
 SSHD
   chmod 0644 /etc/ssh/sshd_config.d/00-claudelxc.conf
 fi
