@@ -5,20 +5,24 @@
 # then hands it over to an idempotent converge that also self-updates nightly.
 #
 # Run on your Proxmox host:
-#   bash <(curl -fsSL https://raw.githubusercontent.com/serversathome/claudelxc/stable/install.sh)
+#   bash <(curl -fsSL https://raw.githubusercontent.com/MitchGit23/claudelxc-oce/stable/install.sh)
 #
 # Env overrides (advanced):
 #   CLAUDELXC_REPO   git URL to clone into the box   (default: this repo)
 #   CLAUDELXC_BRANCH branch the box tracks + pulls   (default: stable)
 #   CLAUDELXC_TUI=0  plain questions instead of the full-screen form
 #                    (same as running with --plain)
+#   CLAUDELXC_PRIVILEGED=1  privileged container + AppArmor unconfined, as
+#                    upstream builds it (only if Docker won't run unprivileged)
 #
-# GitHub: https://github.com/serversathome/claudelxc
+# Fork of https://github.com/serversathome/claudelxc with tighter defaults:
+# unprivileged container, key-only SSH, web UI on localhost only, Sydney time,
+# no Watchtower. GitHub: https://github.com/MitchGit23/claudelxc-oce
 # ============================================================================
 
 set -Eeuo pipefail
 
-REPO="${CLAUDELXC_REPO:-https://github.com/serversathome/claudelxc.git}"
+REPO="${CLAUDELXC_REPO:-https://github.com/MitchGit23/claudelxc-oce.git}"
 BRANCH="${CLAUDELXC_BRANCH:-stable}"
 CHECKOUT="/opt/claudelxc"
 
@@ -31,7 +35,7 @@ warn()    { echo -e "${YELLOW}[WARN]${NC} $*"; }
 error()   { echo -e "${RED}[ERROR]${NC} $*"; exit 1; }
 
 # Never die silently: any command that trips `set -e` says so, with a line number.
-trap 'rc=$?; echo -e "\n${RED}[ERROR]${NC} install.sh aborted at line ${LINENO} (exit ${rc}).\n        Please report this with the output above: https://github.com/serversathome/claudelxc/issues" >&2' ERR
+trap 'rc=$?; echo -e "\n${RED}[ERROR]${NC} install.sh aborted at line ${LINENO} (exit ${rc}).\n        Please report this with the output above: https://github.com/MitchGit23/claudelxc-oce/issues" >&2' ERR
 
 header() {
   echo ""
@@ -48,7 +52,7 @@ preflight() {
   command -v pveam &>/dev/null || error "pveam not found. Are you running this on a Proxmox host?"
   [[ -t 0 ]] || error "This installer is interactive but stdin is not a terminal.
         Use process substitution rather than a pipe:
-          bash <(curl -fsSL https://raw.githubusercontent.com/serversathome/claudelxc/stable/install.sh)"
+          bash <(curl -fsSL https://raw.githubusercontent.com/MitchGit23/claudelxc-oce/stable/install.sh)"
 }
 
 # ── Host discovery helpers ──────────────────────────────────────────────────
@@ -165,7 +169,8 @@ problem() {
     dns)
       [[ "$CT_DNS" =~ ^[0-9A-Fa-f:.]+$ ]] || echo "DNS server must be an IP address." ;;
     sshkey)
-      [[ -z "$CT_SSH_KEY" || -f "$CT_SSH_KEY" ]] || echo "SSH public key file not found: $CT_SSH_KEY" ;;
+      if [[ -z "$CT_SSH_KEY" ]]; then echo "Pick an SSH public key: password SSH logins are off in this build."
+      elif [[ ! -f "$CT_SSH_KEY" ]]; then echo "SSH public key file not found: $CT_SSH_KEY"; fi ;;
   esac
   return 0
 }
@@ -551,12 +556,14 @@ print_config() {
   echo "  CT ID:     $CT_ID"
   echo "  Hostname:  $CT_HOSTNAME"
   echo "  Template:  $TEMPLATE"
+  echo "  Type:      $([[ "${CLAUDELXC_PRIVILEGED:-0}" == 1 ]] && echo "privileged (AppArmor unconfined)" || echo unprivileged)"
   echo "  CPU:       $CT_CORES cores"
   echo "  RAM:       $CT_RAM MB ($(( CT_RAM / 1024 )) GB)"
   echo "  Swap:      $CT_SWAP MB"
   echo "  Disk:      ${CT_DISK}G on $CT_STORAGE"
   echo "  Network:   $CT_IP on $CT_BRIDGE${CT_GW:+ (gateway $CT_GW)}"
   echo "  DNS:       $CT_DNS"
+  echo "  SSH key:   ${CT_SSH_KEY:-none}"
   echo "  Tracks:    $REPO ($BRANCH) — nightly self-update"
   echo "─────────────────────────────────────────────────"
   echo ""
@@ -667,7 +674,7 @@ edit_field() {
       v=$(tui input "DNS server:" "$CT_DNS") && CT_DNS=$v ;;
     sshkey)
       items=$( { ssh_key_files | awk '{ print $0 "\t" $0 }'; printf '@none\tNone\n@other\tAnother file...\n'; } )
-      if v=$(tui menu "SSH public key to let in as root (optional):" "${CT_SSH_KEY:-@none}" "$items"); then
+      if v=$(tui menu "SSH public key to let in as root. Required: password SSH logins are off. Pick the key of the PC you will connect from; the host's own id_*.pub only lets the Proxmox host in." "${CT_SSH_KEY:-@none}" "$items"); then
         case $v in
           @none) CT_SSH_KEY="" ;;
           @other) v=$(tui input "Path to an SSH public key file:" "$CT_SSH_KEY") && CT_SSH_KEY=$v ;;
@@ -745,10 +752,11 @@ ask_config() {
     [[ "$CT_GW" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || error "Gateway must be an IPv4 address."
   fi
   read -rp "DNS server [1.1.1.1]: " CT_DNS; CT_DNS="${CT_DNS:-1.1.1.1}"
-  read -rp "Path to SSH public key (optional, press Enter to skip): " CT_SSH_KEY
-  if [[ -n "${CT_SSH_KEY:-}" && ! -f "$CT_SSH_KEY" ]]; then
-    error "SSH public key file not found: $CT_SSH_KEY (leave blank to skip)"
-  fi
+  def=$(ssh_key_files | xargs)
+  [[ -n "$def" ]] && echo "Public keys on this host: $def"
+  read -rp "Path to SSH public key (required; password SSH logins are off): " CT_SSH_KEY
+  [[ -n "${CT_SSH_KEY:-}" ]] || error "An SSH public key is required: password SSH logins are off in this build."
+  [[ -f "$CT_SSH_KEY" ]] || error "SSH public key file not found: $CT_SSH_KEY"
 
   # The same checks the full-screen form runs (ID range, hostname, cores, DNS, ...).
   bad=$(problems)
@@ -780,20 +788,29 @@ create_container() {
   local net_str="name=eth0,bridge=${CT_BRIDGE:-vmbr0}"
   if [[ "$CT_IP" == "dhcp" ]]; then net_str+=",ip=dhcp"; else net_str+=",ip=$CT_IP,gw=$CT_GW"; fi
 
+  # Unprivileged by default: root in the box maps to an unprivileged UID on the
+  # host, so a breakout lands as nobody rather than host root. Docker runs via
+  # nesting + keyctl on a current Proxmox (lxc-pve with the bug #7006 fix).
+  # CLAUDELXC_PRIVILEGED=1 restores upstream's privileged + unconfined build.
+  local unpriv=1
+  if [[ "${CLAUDELXC_PRIVILEGED:-0}" == 1 ]]; then unpriv=0; fi
+
   local cmd=(
     pct create "$CT_ID" "$TEMPLATE_PATH"
     --hostname "$CT_HOSTNAME"
     --cores "$CT_CORES" --memory "$CT_RAM" --swap "$CT_SWAP"
     --rootfs "$CT_STORAGE:$CT_DISK" --net0 "$net_str" --nameserver "$CT_DNS"
-    --ostype ubuntu --unprivileged 0 --features "nesting=1,keyctl=1"
+    --ostype ubuntu --unprivileged "$unpriv" --features "nesting=1,keyctl=1"
     --onboot 1 --start 0
   )
   if [[ -n "${CT_SSH_KEY:-}" && -f "$CT_SSH_KEY" ]]; then cmd+=(--ssh-public-keys "$CT_SSH_KEY"); fi
   "${cmd[@]}"
   success "Container $CT_ID created."
 
-  info "Setting AppArmor profile to unconfined (required for Docker)..."
-  echo "lxc.apparmor.profile: unconfined" >> "/etc/pve/lxc/${CT_ID}.conf"
+  if [[ "$unpriv" == 0 ]]; then
+    info "Privileged build requested: setting AppArmor profile to unconfined..."
+    echo "lxc.apparmor.profile: unconfined" >> "/etc/pve/lxc/${CT_ID}.conf"
+  fi
 }
 
 # ── Start & Wait for Network ──────────────────────────────────────────────
@@ -846,18 +863,18 @@ write_notes() {
   notes=$(cat <<'EOF'
 # 🤖 Claude Code Container
 
-**Web UI (CloudCLI UI):** http://__IP__:3001 — _create a login on first visit_
-**SSH:** `ssh root@__IP__`   |   **Console:** `pct enter __CTID__`
+**Web UI (CloudCLI UI):** localhost only. Tunnel in with `ssh -L 3001:localhost:3001 root@__IP__`, then open http://localhost:3001 — _create a login on first visit_
+**SSH (key only):** `ssh root@__IP__`   |   **Console:** `pct enter __CTID__`
 
 ## Start Claude Code
 Log in, then run `claude` (the shell auto-cd's to `/project`).
 
 ## Update & health
-- **Self-updates nightly** from the `claudelxc` repo (stable branch): pulls the
+- **Self-updates nightly** from the `claudelxc-oce` fork (stable branch): pulls the
   latest deploy logic, re-applies it, refreshes packages, runs a health check.
 - `claudelxc-update` — force a full update pass now. Log: `/var/log/claudelxc-update.log`
 - `claudelxc-doctor` — run the health check on its own
-- Auto-runs daily at 4 AM, container time. (Delete `/etc/cron.d/claudelxc` to disable.)
+- Auto-runs daily at 4 AM, container time (Australia/Sydney). To change or turn it off, edit `templates/cron.claudelxc` in the fork: every update reinstalls it.
 
 ## Service & config
 - `systemctl status cloudcli` — the Web UI service (`journalctl -u cloudcli` for logs)
@@ -892,8 +909,9 @@ print_summary() {
   echo ""
   echo -e "  ${BOLD}Connect:${NC}"
   echo -e "    Console: ${CYAN}pct enter $CT_ID${NC}"
-  [[ -n "${ct_ip:-}" ]] && echo -e "    SSH:     ${CYAN}ssh root@${ct_ip}${NC}"
-  [[ -n "${ct_ip:-}" ]] && echo -e "    Web UI:  ${CYAN}http://${ct_ip}:3001${NC} (CloudCLI UI — create a login on first visit)"
+  [[ -n "${ct_ip:-}" ]] && echo -e "    SSH:     ${CYAN}ssh root@${ct_ip}${NC} (key only)"
+  [[ -n "${ct_ip:-}" ]] && echo -e "    Web UI:  ${CYAN}ssh -L 3001:localhost:3001 root@${ct_ip}${NC}, then ${CYAN}http://localhost:3001${NC}"
+  echo -e "             CloudCLI UI listens on localhost only. Create a login on your first visit."
   echo ""
   echo -e "  ${BOLD}Start Claude Code:${NC} ${CYAN}claude${NC}  (shell auto-cd's to /project)"
   echo -e "  ${BOLD}Permissions:${NC} Auto mode (classifier-guarded) + deny floor for secrets"

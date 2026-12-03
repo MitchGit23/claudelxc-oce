@@ -15,6 +15,8 @@ check "settings.json is valid JSON" "python3 -m json.tool /root/.claude/settings
 note  "claude logged in (creds on disk; run 'claude' /login if WARN)" "test -s /root/.claude/.credentials.json"
 check "cloudcli service active"     "systemctl is-active --quiet cloudcli"
 check "UI listening on :3001"       "ss -ltn | grep -q ':3001'"
+note  "UI on localhost only (reach it over an SSH tunnel)" "ss -ltn | grep -q '127.0.0.1:3001'"
+note  "SSH key present for root"     "test -s /root/.ssh/authorized_keys"
 check "docker daemon running"       "systemctl is-active --quiet docker"
 note  "claudelxc checkout present"  "test -d /opt/claudelxc/.git"
 # Parse df once; an unreadable df is a "can't tell", not a failed box.
