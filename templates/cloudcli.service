@@ -19,6 +19,9 @@ Environment=HOME=/root
 Environment=HOST=127.0.0.1
 Environment=SERVER_PORT=3001
 Environment=CLAUDE_CLI_PATH=/usr/local/bin/claude
+# CloudCLI only accepts project folders under WORKSPACES_ROOT (default: $HOME,
+# i.e. /root). Projects live in /project on this box, so point it there.
+Environment=WORKSPACES_ROOT=/project
 Environment=DATABASE_PATH=/root/.cloudcli/auth.db
 # Go and Rust live outside the default PATH and are otherwise only added by
 # root's interactive .bashrc, which a systemd service never reads. Without them
